@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TAMIL_NADU_BBOX, findTamilNaduDistrict } from "../../../config/tamil-nadu";
 import { getStoredIntegrationStatus } from "@/lib/database/integration-status";
 import { getServerEnv } from "@/lib/validation/env";
+import { geoJsonPolygonOrMultiPolygonSchema } from "@/lib/validation/geojson";
 import { fetchWithTimeoutAndRetry, TtlCache } from "@/lib/utilities/http";
 import type { DataSourceHealth, SatelliteProduct } from "@/types";
 
@@ -16,10 +17,7 @@ const stacSearchResponseSchema = z.object({
     z.object({
       id: z.string(),
       bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
-      geometry: z.object({
-        type: z.enum(["Polygon", "MultiPolygon"]),
-        coordinates: z.any(),
-      }),
+      geometry: geoJsonPolygonOrMultiPolygonSchema,
       properties: z.object({
         datetime: z.string(),
         platform: z.string().optional(),

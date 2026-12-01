@@ -47,12 +47,19 @@ export function DashboardPageWrapper({
       loading={loading}
     >
       {error && (
-        <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+        >
           {error}
         </div>
       )}
       {!data ? (
-        <div className="flex h-64 items-center justify-center text-xs text-slate-400">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-64 items-center justify-center text-xs text-slate-400"
+        >
           Loading Tamil Nadu Disaster Intelligence Network...
         </div>
       ) : (

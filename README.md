@@ -68,12 +68,20 @@ npm run test:e2e     # Playwright end-to-end tests
 
 ---
 
-## Vercel Deployment
+## Vercel & Google Cloud Run Deployment
 
-1. Push single branch (`main`) to a public GitHub repository (keep repository total size < 10 MB; never commit `.env*` or large media/weights).
+### Vercel (Development / Preview Target)
+1. Push single branch to a public GitHub repository (keep repository total size < 10 MB; never commit `.env*` or large media/weights).
 2. Import the repository in Vercel (`vercel.json` configures headers and 30s API function duration).
 3. Configure server environment variables from `.env.example` in Vercel Project Settings (`ALLOW_DEMO_FALLBACK=false` recommended when live inference/DB services are connected).
 4. Deploy with `npm run build`.
+
+### Google Cloud Run (Official Competition Container Target)
+The included multi-stage [`Dockerfile`](Dockerfile) builds Next.js with `CLOUD_RUN_BUILD=true` (`output: "standalone"`) listening on `$PORT` (`8080`):
+```bash
+gcloud run deploy tn-din --source . --region asia-south1 --allow-unauthenticated
+```
+Provide the same server-only environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_API_KEY`, etc.) via Cloud Run Secret Manager / env vars.
 
 ---
 

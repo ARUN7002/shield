@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/database/supabase";
 import { getServerEnv } from "@/lib/validation/env";
+import {
+  cameraIntrinsicsSchema,
+  uavTelemetrySchema,
+} from "@/lib/validation/telemetry";
 import type { CameraIntrinsics, DroneAssetRecord, UavTelemetry } from "@/types";
 
 export const ALLOWED_UAV_MIME_TYPES = [
@@ -21,30 +25,8 @@ export const createUploadSessionSchema = z.object({
   widthPx: z.number().int().positive().optional(),
   heightPx: z.number().int().positive().optional(),
   durationSeconds: z.number().positive().optional(),
-  telemetry: z
-    .object({
-      latitude: z.number().min(-90).max(90),
-      longitude: z.number().min(-180).max(180),
-      altitudeMeters: z.number().positive(),
-      headingDeg: z.number().min(0).max(360),
-      cameraPitchDeg: z.number().min(-90).max(90),
-      cameraRollDeg: z.number().min(-180).max(180),
-      flightTimestamp: z.string(),
-      batteryPct: z.number().min(0).max(100).optional(),
-      source: z.enum(["exif", "mavlink", "manual", "demo"]).default("manual"),
-    })
-    .optional()
-    .nullable(),
-  cameraIntrinsics: z
-    .object({
-      focalLengthMm: z.number().positive(),
-      sensorWidthMm: z.number().positive(),
-      sensorHeightMm: z.number().positive(),
-      imageWidthPx: z.number().int().positive(),
-      imageHeightPx: z.number().int().positive(),
-    })
-    .optional()
-    .nullable(),
+  telemetry: uavTelemetrySchema.optional().nullable(),
+  cameraIntrinsics: cameraIntrinsicsSchema.optional().nullable(),
 });
 
 export type CreateUploadSessionInput = z.infer<typeof createUploadSessionSchema>;

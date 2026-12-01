@@ -172,6 +172,12 @@ export function AppShell({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#070b14] text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-cyan-600 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
       {/* Top Command Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0b1120]/95 backdrop-blur px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -243,30 +249,33 @@ export function AppShell({
       <div className="flex-1 flex flex-col md:flex-row">
         {/* Sidebar Navigation */}
         <aside className="md:w-56 border-b md:border-b-0 md:border-r border-slate-800/80 bg-[#0a0f1d] p-2 md:p-3 flex md:flex-col gap-1 overflow-x-auto">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active =
-              pathname === item.href ||
-              (pathname === "/" && item.href === "/dashboard");
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium whitespace-nowrap transition ${
-                  active
-                    ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
-                    : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border border-transparent"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+          <nav aria-label="Primary navigation" className="flex md:flex-col gap-1 w-full">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active =
+                pathname === item.href ||
+                (pathname === "/" && item.href === "/dashboard");
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium whitespace-nowrap transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                    active
+                      ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                      : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border border-transparent"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
 
           <div className="hidden md:block mt-auto pt-4 border-t border-slate-800/80 text-[11px] text-slate-500 space-y-1.5 px-2">
             <div className="flex items-center gap-1.5 text-slate-400 font-medium">
-              <Activity className="h-3.5 w-3.5 text-cyan-400" />
+              <Activity className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
               <span>Operational Guardrails</span>
             </div>
             <p>Strictly Tamil Nadu AOI. Pixel coords never shown as GPS.</p>
@@ -275,7 +284,9 @@ export function AppShell({
         </aside>
 
         {/* Main Workspace */}
-        <main className="flex-1 p-4 md:p-6 overflow-x-hidden">{children}</main>
+        <main id="main-content" className="flex-1 p-4 md:p-6 overflow-x-hidden">
+          {children}
+        </main>
       </div>
     </div>
   );

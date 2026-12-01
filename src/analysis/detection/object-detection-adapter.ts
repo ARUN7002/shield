@@ -1,8 +1,12 @@
 import { z } from "zod";
 import { georeferencePixelDetection } from "@/analysis/georeferencing";
+import { invokeExternalInference } from "@/analysis/shared/inference-client";
 import { repository } from "@/lib/database/repository";
-import { fetchWithTimeoutAndRetry } from "@/lib/utilities/http";
 import { getServerEnv } from "@/lib/validation/env";
+import {
+  cameraIntrinsicsSchema,
+  uavTelemetrySchema,
+} from "@/lib/validation/telemetry";
 import type {
   CameraIntrinsics,
   DetectionRecord,
@@ -18,30 +22,8 @@ export const objectDetectionInputSchema = z.object({
   frameIndex: z.number().int().nonnegative().optional(),
   frameTimestampSec: z.number().nonnegative().optional(),
   captureTimestamp: z.string().datetime(),
-  telemetry: z
-    .object({
-      latitude: z.number(),
-      longitude: z.number(),
-      altitudeMeters: z.number(),
-      headingDeg: z.number(),
-      cameraPitchDeg: z.number(),
-      cameraRollDeg: z.number(),
-      flightTimestamp: z.string(),
-      batteryPct: z.number().optional(),
-      source: z.enum(["exif", "mavlink", "manual", "demo"]),
-    })
-    .optional()
-    .nullable(),
-  cameraIntrinsics: z
-    .object({
-      focalLengthMm: z.number().positive(),
-      sensorWidthMm: z.number().positive(),
-      sensorHeightMm: z.number().positive(),
-      imageWidthPx: z.number().int().positive(),
-      imageHeightPx: z.number().int().positive(),
-    })
-    .optional()
-    .nullable(),
+  telemetry: uavTelemetrySchema.optional().nullable(),
+  cameraIntrinsics: cameraIntrinsicsSchema.optional().nullable(),
   useDemoSample: z.boolean().default(false),
 });
 
@@ -111,11 +93,7 @@ export async function runObjectDetectionAdapter(
     modelName: string,
     modelVersion: string,
     provenanceMode: DetectionRecord["provenanceMode"]
-  ): {
-    records: DetectionRecord[];
-    georeferencedCount: number;
-    rejectedOutsideTamilNaduCount: number;
-  } => {
+  ) => {
     let georeferencedCount = 0;
     let rejectedOutsideTamilNaduCount = 0;
     const records: DetectionRecord[] = [];
@@ -162,169 +140,111 @@ export async function runObjectDetectionAdapter(
     return { records, georeferencedCount, rejectedOutsideTamilNaduCount };
   };
 
-  if (!env.OBJECT_DETECTION_URL) {
+  if (!env.OBJECT_DETECTION_URL && input.useDemoSample && env.ALLOW_DEMO_FALLBACK) {
     const executionTimeMs = Date.now() - start;
-
-    if (input.useDemoSample && env.ALLOW_DEMO_FALLBACK) {
-      const sampleRaw = [
-        {
-          objectClass: "person" as const,
-          confidence: 0.86,
-          bboxPx: [
-            Math.round(input.imageWidthPx * 0.25),
-            Math.round(input.imageHeightPx * 0.35),
-            44,
-            82,
-          ] as [number, number, number, number],
-        },
-        {
-          objectClass: "vehicle" as const,
-          confidence: 0.91,
-          bboxPx: [
-            Math.round(input.imageWidthPx * 0.58),
-            Math.round(input.imageHeightPx * 0.52),
-            105,
-            68,
-          ] as [number, number, number, number],
-        },
-      ];
-
-      const { records, georeferencedCount, rejectedOutsideTamilNaduCount } =
-        applyGeoreferencing(
-          sampleRaw,
-          "RT-DETR-L-Aerial (Explicit Demo Sample)",
-          "demo-1.0",
-          "DEMO"
-        );
-
-      await repository.addDetections(records);
-      await repository.recordModelExecution({
-        id: crypto.randomUUID(),
-        eventId: input.eventId,
-        modelType: "object_detection",
-        adapterName: "RT-DETR-L-Aerial (Demo Sample)",
-        executionStatus: "fallback_demo",
-        executionTimeMs,
-        confidenceAvg: 0.885,
-        executedAt: new Date().toISOString(),
-      });
-
-      return {
-        status: "DEMO",
-        executionTimeMs,
-        detections: records,
-        georeferencedCount,
-        rejectedOutsideTamilNaduCount,
-        message:
-          "OBJECT_DETECTION_URL is not configured; generated explicitly labelled DEMO detections. Georeferencing applied only where valid UAV telemetry & intrinsics were provided.",
-      };
-    }
-
-    await repository.recordModelExecution({
-      id: crypto.randomUUID(),
-      eventId: input.eventId,
-      modelType: "object_detection",
-      adapterName: "RT-DETR-Aerial",
-      executionStatus: "external_inference_required",
-      executionTimeMs,
-      errorMessage: "OBJECT_DETECTION_URL not configured",
-      executedAt: new Date().toISOString(),
-    });
-
-    return {
-      status: "not_configured",
-      executionTimeMs,
-      detections: [],
-      georeferencedCount: 0,
-      rejectedOutsideTamilNaduCount: 0,
-      message:
-        "not_configured: Real UAV object detection inference is not connected (set OBJECT_DETECTION_URL and INFERENCE_API_TOKEN).",
-    };
-  }
-
-  try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (env.INFERENCE_API_TOKEN) {
-      headers.Authorization = `Bearer ${env.INFERENCE_API_TOKEN}`;
-    }
-
-    const res = await fetchWithTimeoutAndRetry(
-      "Object Detection Inference",
-      env.OBJECT_DETECTION_URL,
+    const sampleRaw = [
       {
-        method: "POST",
-        headers,
-        body: JSON.stringify(input),
-        timeoutMs: 20_000,
-        retries: 1,
-      }
-    );
+        objectClass: "person" as const,
+        confidence: 0.86,
+        bboxPx: [
+          Math.round(input.imageWidthPx * 0.25),
+          Math.round(input.imageHeightPx * 0.35),
+          44,
+          82,
+        ] as [number, number, number, number],
+      },
+      {
+        objectClass: "vehicle" as const,
+        confidence: 0.91,
+        bboxPx: [
+          Math.round(input.imageWidthPx * 0.58),
+          Math.round(input.imageHeightPx * 0.52),
+          105,
+          68,
+        ] as [number, number, number, number],
+      },
+    ];
 
-    if (!res.ok) {
-      return {
-        status: "UNAVAILABLE",
-        executionTimeMs: Date.now() - start,
-        detections: [],
-        georeferencedCount: 0,
-        rejectedOutsideTamilNaduCount: 0,
-        message: `Object detection endpoint returned HTTP ${res.status}`,
-      };
-    }
-
-    const parsed = detectionProviderResponseSchema.parse(await res.json());
     const { records, georeferencedCount, rejectedOutsideTamilNaduCount } =
       applyGeoreferencing(
-        parsed.detections,
-        parsed.modelName,
-        parsed.modelVersion,
-        "LIVE"
+        sampleRaw,
+        "RT-DETR-L-Aerial (Explicit Demo Sample)",
+        "demo-1.0",
+        "DEMO"
       );
 
     await repository.addDetections(records);
-    const executionTimeMs = Date.now() - start;
     await repository.recordModelExecution({
       id: crypto.randomUUID(),
       eventId: input.eventId,
       modelType: "object_detection",
-      adapterName: parsed.modelName,
-      executionStatus: "success",
+      adapterName: "RT-DETR-L-Aerial (Demo Sample)",
+      executionStatus: "fallback_demo",
       executionTimeMs,
-      confidenceAvg:
-        records.length > 0
-          ? records.reduce((s, r) => s + r.confidence, 0) / records.length
-          : null,
+      confidenceAvg: 0.885,
       executedAt: new Date().toISOString(),
     });
 
     return {
-      status: "LIVE",
+      status: "DEMO",
       executionTimeMs,
       detections: records,
       georeferencedCount,
       rejectedOutsideTamilNaduCount,
-      message: `Detected ${records.length} object(s); ${georeferencedCount} georeferenced within Tamil Nadu.`,
+      message:
+        "OBJECT_DETECTION_URL is not configured; generated explicitly labelled DEMO detections. Georeferencing applied only where valid UAV telemetry & intrinsics were provided.",
     };
-  } catch (err) {
-    const executionTimeMs = Date.now() - start;
-    const message =
-      err instanceof Error ? err.message : "Object detection inference failed";
-    await repository.recordModelExecution({
-      id: crypto.randomUUID(),
-      eventId: input.eventId,
-      modelType: "object_detection",
-      adapterName: "RT-DETR-Aerial",
-      executionStatus: "failed",
-      executionTimeMs,
-      errorMessage: message,
-      executedAt: new Date().toISOString(),
-    });
+  }
+
+  const outcome = await invokeExternalInference({
+    eventId: input.eventId,
+    modelType: "object_detection",
+    adapterLabel: "RT-DETR-Aerial",
+    endpointUrl: env.OBJECT_DETECTION_URL || undefined,
+    payload: input,
+    responseSchema: detectionProviderResponseSchema,
+  });
+
+  if (!outcome.ok || !outcome.data) {
     return {
-      status: "UNAVAILABLE",
-      executionTimeMs,
+      status: outcome.status,
+      executionTimeMs: outcome.executionTimeMs,
       detections: [],
       georeferencedCount: 0,
       rejectedOutsideTamilNaduCount: 0,
-      message,
+      message: outcome.message,
     };
   }
+
+  const { records, georeferencedCount, rejectedOutsideTamilNaduCount } =
+    applyGeoreferencing(
+      outcome.data.detections,
+      outcome.data.modelName,
+      outcome.data.modelVersion,
+      "LIVE"
+    );
+
+  await repository.addDetections(records);
+  await repository.recordModelExecution({
+    id: crypto.randomUUID(),
+    eventId: input.eventId,
+    modelType: "object_detection",
+    adapterName: outcome.data.modelName,
+    executionStatus: "success",
+    executionTimeMs: outcome.executionTimeMs,
+    confidenceAvg:
+      records.length > 0
+        ? records.reduce((s, r) => s + r.confidence, 0) / records.length
+        : null,
+    executedAt: new Date().toISOString(),
+  });
+
+  return {
+    status: "LIVE",
+    executionTimeMs: outcome.executionTimeMs,
+    detections: records,
+    georeferencedCount,
+    rejectedOutsideTamilNaduCount,
+    message: `Detected ${records.length} object(s); ${georeferencedCount} georeferenced within Tamil Nadu.`,
+  };
 }

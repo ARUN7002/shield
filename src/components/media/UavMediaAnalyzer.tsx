@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Camera,
   CheckCircle2,
@@ -32,6 +32,16 @@ export function UavMediaAnalyzer({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [mediaKind, setMediaKind] = useState<"image" | "video" | null>(null);
+  const [mediaDims, setMediaDims] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 720,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
   const [includeTelemetry, setIncludeTelemetry] = useState(true);
   const [latitude, setLatitude] = useState(12.9718);
   const [longitude, setLongitude] = useState(80.2215);
@@ -102,11 +112,25 @@ export function UavMediaAnalyzer({
       return;
     }
 
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     const url = URL.createObjectURL(file);
+    const kind =
+      file.type === "video/mp4" || lower.endsWith(".mp4") ? "video" : "image";
     setSelectedFile(file);
     setPreviewUrl(url);
-    setMediaKind(file.type === "video/mp4" || lower.endsWith(".mp4") ? "video" : "image");
+    setMediaKind(kind);
     setDetections([]);
+
+    if (kind === "image") {
+      const probe = new Image();
+      probe.onload = () => {
+        if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+          setMediaDims({ width: probe.naturalWidth, height: probe.naturalHeight });
+        }
+      };
+      probe.src = url;
+    }
+
     setStatusMessage(`Loaded ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
   };
 
@@ -136,13 +160,22 @@ export function UavMediaAnalyzer({
           }
         : null;
 
+      const effectiveWidth =
+        mediaKind === "video" && videoRef.current?.videoWidth
+          ? videoRef.current.videoWidth
+          : mediaDims.width;
+      const effectiveHeight =
+        mediaKind === "video" && videoRef.current?.videoHeight
+          ? videoRef.current.videoHeight
+          : mediaDims.height;
+
       const intrinsics = includeTelemetry
         ? {
             focalLengthMm: 24,
             sensorWidthMm: 35.9,
             sensorHeightMm: 24,
-            imageWidthPx: 1280,
-            imageHeightPx: 720,
+            imageWidthPx: effectiveWidth,
+            imageHeightPx: effectiveHeight,
           }
         : null;
 
@@ -155,8 +188,8 @@ export function UavMediaAnalyzer({
           fileName,
           mimeType,
           fileSizeBytes,
-          widthPx: 1280,
-          heightPx: 720,
+          widthPx: effectiveWidth,
+          heightPx: effectiveHeight,
           telemetry,
           cameraIntrinsics: intrinsics,
         }),
@@ -182,8 +215,8 @@ export function UavMediaAnalyzer({
           eventId,
           droneAssetId: uploadJson.assetDraft.id,
           imageUrlOrDataUri: uploadJson.storagePath,
-          imageWidthPx: 1280,
-          imageHeightPx: 720,
+          imageWidthPx: effectiveWidth,
+          imageHeightPx: effectiveHeight,
           frameIndex: mediaKind === "video" ? 1 : 0,
           frameTimestampSec:
             mediaKind === "video" && videoRef.current
@@ -373,7 +406,11 @@ export function UavMediaAnalyzer({
             </div>
 
             {statusMessage && (
-              <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-2.5 text-xs text-slate-200">
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-lg border border-slate-700 bg-slate-900/90 p-2.5 text-xs text-slate-200"
+              >
                 {statusMessage}
               </div>
             )}
@@ -403,6 +440,7 @@ export function UavMediaAnalyzer({
               </div>
               <canvas
                 ref={canvasRef}
+                aria-label="Annotated UAV imagery or sampled video frame output"
                 className="w-full max-h-56 object-contain rounded bg-slate-900"
               />
             </div>

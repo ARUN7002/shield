@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import { Eye, EyeOff, Layers, MapPin, Search, X } from "lucide-react";
-import type { Feature, FeatureCollection, Geometry, Polygon } from "geojson";
+import type { Feature, Polygon } from "geojson";
+import { buildMapGeoCollections } from "@/components/map/map-layers";
 import {
   FALLBACK_VECTOR_CANVAS_STYLE,
   getActiveBasemapConfig,
@@ -76,173 +77,27 @@ export function TamilNaduMap({
   const [selectedFeature, setSelectedFeature] =
     useState<SelectedFeatureInfo | null>(null);
 
-  const geoCollections = useMemo(() => {
-    const tnBoundaryFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          geometry: tamilNaduBoundary,
-          properties: { name: "Tamil Nadu State AOI" },
-        },
-      ],
-    };
-
-    const districtsFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: districts.map((d) => ({
-        type: "Feature",
-        geometry: d.polygon,
-        properties: { name: d.name, code: d.code, floodProneness: d.floodProneness },
-      })),
-    };
-
-    const satelliteFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: satelliteProducts.map((s) => ({
-        type: "Feature",
-        geometry: s.footprint,
-        properties: {
-          title: `${s.mission} (${s.productId})`,
-          provider: s.provider,
-          acquisitionTimestamp: s.acquisitionTimestamp,
-          provenanceMode: s.provenanceMode,
-        },
-      })),
-    };
-
-    const floodFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: floodPolygons.map((f) => ({
-        type: "Feature",
-        id: f.id,
-        geometry: f.geometry,
-        properties: {
-          id: f.id,
-          title: f.locality,
-          district: f.district,
-          areaSqKm: f.areaSqKm,
-          confidence: f.confidence,
-          source: f.source,
-          acquisitionTimestamp: f.acquisitionTimestamp,
-          provenanceMode: f.provenanceMode,
-        },
-      })),
-    };
-
-    const detectionsFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: detections
-        .filter((d) => d.georeferenced && d.coordinates)
-        .map((d) => ({
-          type: "Feature",
-          id: d.id,
-          geometry: { type: "Point", coordinates: d.coordinates! },
-          properties: {
-            id: d.id,
-            title: `UAV ${d.objectClass} (${Math.round(d.confidence * 100)}%)`,
-            objectClass: d.objectClass,
-            confidence: d.confidence,
-            uncertaintyMeters: d.uncertaintyMeters,
-            district: d.district,
-            detectedAt: d.detectedAt,
-            provenanceMode: d.provenanceMode,
-          },
-        })),
-    };
-
-    const damageFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: damageAssessments.map((d) => ({
-        type: "Feature",
-        id: d.id,
-        geometry: d.footprint,
-        properties: {
-          id: d.id,
-          title: d.buildingRef ?? "Assessed Structure",
-          damageClass: d.damageClass,
-          confidence: d.confidence,
-          district: d.district,
-          uncertaintyReason: d.uncertaintyReason,
-          assessedAt: d.assessedAt,
-        },
-      })),
-    };
-
-    const roadsFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: facilities
-        .filter((f) => f.featureType === "road")
-        .map((r) => ({
-          type: "Feature",
-          id: r.id,
-          geometry: r.geometry,
-          properties: {
-            id: r.id,
-            title: r.name,
-            district: r.district,
-            isPassable: r.isPassable,
-            passabilityVerified: r.passabilityVerified,
-          },
-        })),
-    };
-
-    const hospitalsFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: facilities
-        .filter((f) => f.featureType === "hospital")
-        .map((h) => ({
-          type: "Feature",
-          id: h.id,
-          geometry: h.geometry,
-          properties: {
-            id: h.id,
-            title: h.name,
-            district: h.district,
-            locality: h.locality,
-            source: h.source,
-          },
-        })),
-    };
-
-    const sheltersFc: FeatureCollection<Geometry> = {
-      type: "FeatureCollection",
-      features: facilities
-        .filter((f) => f.featureType === "shelter")
-        .map((s) => ({
-          type: "Feature",
-          id: s.id,
-          geometry: s.geometry,
-          properties: {
-            id: s.id,
-            title: s.name,
-            district: s.district,
-            locality: s.locality,
-            capacity: s.properties?.capacity,
-          },
-        })),
-    };
-
-    return {
-      tnBoundaryFc,
-      districtsFc,
-      satelliteFc,
-      floodFc,
-      detectionsFc,
-      damageFc,
-      roadsFc,
-      hospitalsFc,
-      sheltersFc,
-    };
-  }, [
-    tamilNaduBoundary,
-    districts,
-    satelliteProducts,
-    floodPolygons,
-    detections,
-    damageAssessments,
-    facilities,
-  ]);
+  const geoCollections = useMemo(
+    () =>
+      buildMapGeoCollections({
+        tamilNaduBoundary,
+        districts,
+        satelliteProducts,
+        floodPolygons,
+        detections,
+        damageAssessments,
+        facilities,
+      }),
+    [
+      tamilNaduBoundary,
+      districts,
+      satelliteProducts,
+      floodPolygons,
+      detections,
+      damageAssessments,
+      facilities,
+    ]
+  );
 
   const activeBasemap = useMemo(() => getActiveBasemapConfig(), []);
   const [basemapFallbackActive, setBasemapFallbackActive] = useState(false);
@@ -600,7 +455,11 @@ export function TamilNaduMap({
         />
 
         {/* Layer Controls Overlay */}
-        <div className="absolute top-3 left-3 z-10 w-56 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 backdrop-blur p-2.5 text-xs space-y-2 shadow-lg">
+        <div
+          role="region"
+          aria-label="Map layer controls"
+          className="absolute top-3 left-3 z-10 w-56 rounded-lg border border-slate-700/80 bg-[#0b1120]/90 backdrop-blur p-2.5 text-xs space-y-2 shadow-lg"
+        >
           <div className="font-semibold text-slate-200 flex items-center justify-between">
             <span>Map Layers</span>
             <span className="text-[10px] text-slate-400 font-mono">WGS84</span>
@@ -667,8 +526,9 @@ export function TamilNaduMap({
               </div>
               <button
                 type="button"
+                aria-label="Close feature inspector"
                 onClick={() => setSelectedFeature(null)}
-                className="text-slate-400 hover:text-slate-200"
+                className="text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

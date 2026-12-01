@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { invokeExternalInference } from "@/analysis/shared/inference-client";
 import { repository } from "@/lib/database/repository";
 import {
   calculateAreaSqKm,
   validateGeometryInTamilNadu,
 } from "@/lib/geospatial/tamil-nadu-aoi";
-import { fetchWithTimeoutAndRetry } from "@/lib/utilities/http";
 import { getServerEnv } from "@/lib/validation/env";
+import { geoJsonPolygonOrMultiPolygonSchema } from "@/lib/validation/geojson";
 import type { FloodPolygonFeature } from "@/types";
 
 export const floodInferenceInputSchema = z.object({
@@ -34,10 +35,7 @@ const floodInferenceResponseSchema = z.object({
       locality: z.string().default("Mapped Flood Zone"),
       confidence: z.number().min(0).max(1),
       estimatedDepthMeters: z.number().nonnegative().nullable().optional(),
-      geometry: z.object({
-        type: z.enum(["Polygon", "MultiPolygon"]),
-        coordinates: z.any(),
-      }),
+      geometry: geoJsonPolygonOrMultiPolygonSchema,
     })
   ),
 });
@@ -79,7 +77,6 @@ export async function runFloodSegmentationAdapter(
 
   const input = parsedInput.data;
 
-  // Reject ordinary RGB or non-SAR images
   if (input.sensorType !== "SAR") {
     const executionTimeMs = Date.now() - start;
     await repository.recordModelExecution({
@@ -119,160 +116,102 @@ export async function runFloodSegmentationAdapter(
   }
 
   const env = getServerEnv();
-  if (!env.FLOOD_INFERENCE_URL) {
-    const executionTimeMs = Date.now() - start;
-    if (input.useDemoSample && env.ALLOW_DEMO_FALLBACK) {
-      const demoPolygons = await repository.listFloodPolygons(input.eventId);
-      const totalAreaSqKm = Number(
-        demoPolygons.reduce((s, p) => s + p.areaSqKm, 0).toFixed(4)
-      );
-      await repository.recordModelExecution({
-        id: crypto.randomUUID(),
-        eventId: input.eventId,
-        modelType: "flood_segmentation",
-        adapterName: "Sentinel1-SAR-UNet (Demo Sample)",
-        executionStatus: "fallback_demo",
-        executionTimeMs,
-        confidenceAvg:
-          demoPolygons.length > 0
-            ? demoPolygons.reduce((s, p) => s + p.confidence, 0) /
-              demoPolygons.length
-            : null,
-        executedAt: new Date().toISOString(),
-      });
-      return {
-        status: "DEMO",
-        modelStatus: "not_configured",
-        executionTimeMs,
-        polygons: demoPolygons,
-        totalAreaSqKm,
-        message:
-          "FLOOD_INFERENCE_URL is not configured; returning explicitly labelled DEMO historical sample polygons (not live model predictions).",
-      };
-    }
-
-    await repository.recordModelExecution({
-      id: crypto.randomUUID(),
-      eventId: input.eventId,
-      modelType: "flood_segmentation",
-      adapterName: "Sentinel1-SAR-UNet",
-      executionStatus: "external_inference_required",
-      executionTimeMs,
-      errorMessage: "FLOOD_INFERENCE_URL not configured",
-      executedAt: new Date().toISOString(),
-    });
-    return {
-      status: "not_configured",
-      modelStatus: "not_configured",
-      executionTimeMs,
-      polygons: [],
-      totalAreaSqKm: 0,
-      message:
-        "not_configured: Real flood segmentation inference is not connected (set FLOOD_INFERENCE_URL and INFERENCE_API_TOKEN).",
-    };
-  }
-
-  try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (env.INFERENCE_API_TOKEN) {
-      headers.Authorization = `Bearer ${env.INFERENCE_API_TOKEN}`;
-    }
-
-    const res = await fetchWithTimeoutAndRetry(
-      "Flood Inference",
-      env.FLOOD_INFERENCE_URL,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify(input),
-        timeoutMs: 20_000,
-        retries: 1,
-      }
-    );
-
-    if (!res.ok) {
-      return {
-        status: "UNAVAILABLE",
-        modelStatus: "error",
-        executionTimeMs: Date.now() - start,
-        polygons: [],
-        totalAreaSqKm: 0,
-        message: `Flood inference endpoint returned HTTP ${res.status}`,
-      };
-    }
-
-    const parsed = floodInferenceResponseSchema.parse(await res.json());
-    const validPolygons: FloodPolygonFeature[] = [];
-
-    for (const poly of parsed.polygons) {
-      const aoi = validateGeometryInTamilNadu(poly.geometry);
-      if (!aoi.withinTamilNadu) continue; // Reject detections outside Tamil Nadu
-      const areaSqKm = calculateAreaSqKm(poly.geometry);
-      const feature: FloodPolygonFeature = {
-        id: crypto.randomUUID(),
-        eventId: input.eventId,
-        district: aoi.district ?? "Chennai",
-        locality: poly.locality,
-        areaSqKm,
-        estimatedDepthMeters: poly.estimatedDepthMeters ?? null,
-        depthMeasured: typeof poly.estimatedDepthMeters === "number",
-        confidence: poly.confidence,
-        source: `${parsed.modelName} (${input.productId})`,
-        acquisitionTimestamp: input.acquisitionTimestamp,
-        provenanceMode: "LIVE",
-        geometry: poly.geometry,
-      };
-      validPolygons.push(feature);
-      await repository.addFloodPolygon(feature);
-    }
-
-    const executionTimeMs = Date.now() - start;
+  if (!env.FLOOD_INFERENCE_URL && input.useDemoSample && env.ALLOW_DEMO_FALLBACK) {
+    const demoPolygons = await repository.listFloodPolygons(input.eventId);
     const totalAreaSqKm = Number(
-      validPolygons.reduce((s, p) => s + p.areaSqKm, 0).toFixed(4)
+      demoPolygons.reduce((s, p) => s + p.areaSqKm, 0).toFixed(4)
     );
+    const executionTimeMs = Date.now() - start;
     await repository.recordModelExecution({
       id: crypto.randomUUID(),
       eventId: input.eventId,
       modelType: "flood_segmentation",
-      adapterName: parsed.modelName,
-      executionStatus: "success",
+      adapterName: "Sentinel1-SAR-UNet (Demo Sample)",
+      executionStatus: "fallback_demo",
       executionTimeMs,
       confidenceAvg:
-        validPolygons.length > 0
-          ? validPolygons.reduce((s, p) => s + p.confidence, 0) /
-            validPolygons.length
+        demoPolygons.length > 0
+          ? demoPolygons.reduce((s, p) => s + p.confidence, 0) / demoPolygons.length
           : null,
       executedAt: new Date().toISOString(),
     });
-
     return {
-      status: "LIVE",
-      modelStatus: "connected",
+      status: "DEMO",
+      modelStatus: "not_configured",
       executionTimeMs,
-      polygons: validPolygons,
+      polygons: demoPolygons,
       totalAreaSqKm,
-      message: `Generated ${validPolygons.length} Tamil Nadu flood polygons (${totalAreaSqKm} sq km).`,
-    };
-  } catch (err) {
-    const executionTimeMs = Date.now() - start;
-    const message = err instanceof Error ? err.message : "Flood inference error";
-    await repository.recordModelExecution({
-      id: crypto.randomUUID(),
-      eventId: input.eventId,
-      modelType: "flood_segmentation",
-      adapterName: "Sentinel1-SAR-UNet",
-      executionStatus: "failed",
-      executionTimeMs,
-      errorMessage: message,
-      executedAt: new Date().toISOString(),
-    });
-    return {
-      status: "UNAVAILABLE",
-      modelStatus: "error",
-      executionTimeMs,
-      polygons: [],
-      totalAreaSqKm: 0,
-      message,
+      message:
+        "FLOOD_INFERENCE_URL is not configured; returning explicitly labelled DEMO historical sample polygons (not live model predictions).",
     };
   }
+
+  const outcome = await invokeExternalInference({
+    eventId: input.eventId,
+    modelType: "flood_segmentation",
+    adapterLabel: "Sentinel1-SAR-UNet",
+    endpointUrl: env.FLOOD_INFERENCE_URL || undefined,
+    payload: input,
+    responseSchema: floodInferenceResponseSchema,
+  });
+
+  if (!outcome.ok || !outcome.data) {
+    return {
+      status: outcome.status,
+      modelStatus: outcome.status === "not_configured" ? "not_configured" : "error",
+      executionTimeMs: outcome.executionTimeMs,
+      polygons: [],
+      totalAreaSqKm: 0,
+      message: outcome.message,
+    };
+  }
+
+  const validPolygons: FloodPolygonFeature[] = [];
+  for (const poly of outcome.data.polygons) {
+    const aoi = validateGeometryInTamilNadu(poly.geometry);
+    if (!aoi.withinTamilNadu) continue;
+    const areaSqKm = calculateAreaSqKm(poly.geometry);
+    const feature: FloodPolygonFeature = {
+      id: crypto.randomUUID(),
+      eventId: input.eventId,
+      district: aoi.district ?? "Chennai",
+      locality: poly.locality,
+      areaSqKm,
+      estimatedDepthMeters: poly.estimatedDepthMeters ?? null,
+      depthMeasured: typeof poly.estimatedDepthMeters === "number",
+      confidence: poly.confidence,
+      source: `${outcome.data.modelName} (${input.productId})`,
+      acquisitionTimestamp: input.acquisitionTimestamp,
+      provenanceMode: "LIVE",
+      geometry: poly.geometry,
+    };
+    validPolygons.push(feature);
+    await repository.addFloodPolygon(feature);
+  }
+
+  const totalAreaSqKm = Number(
+    validPolygons.reduce((s, p) => s + p.areaSqKm, 0).toFixed(4)
+  );
+  await repository.recordModelExecution({
+    id: crypto.randomUUID(),
+    eventId: input.eventId,
+    modelType: "flood_segmentation",
+    adapterName: outcome.data.modelName,
+    executionStatus: "success",
+    executionTimeMs: outcome.executionTimeMs,
+    confidenceAvg:
+      validPolygons.length > 0
+        ? validPolygons.reduce((s, p) => s + p.confidence, 0) / validPolygons.length
+        : null,
+    executedAt: new Date().toISOString(),
+  });
+
+  return {
+    status: "LIVE",
+    modelStatus: "connected",
+    executionTimeMs: outcome.executionTimeMs,
+    polygons: validPolygons,
+    totalAreaSqKm,
+    message: `Generated ${validPolygons.length} Tamil Nadu flood polygons (${totalAreaSqKm} sq km).`,
+  };
 }
