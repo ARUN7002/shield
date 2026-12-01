@@ -12,19 +12,24 @@ test.describe("TN-DIN End-to-End Disaster Operations Workflow", () => {
     const districtSelect = page.getByLabel("District Filter");
     await districtSelect.selectOption("Chennai");
     await expect(
-      page.getByText("Chennai Urban Floods — Cyclone Michaung Historical Reference")
+      page.getByRole("heading", {
+        name: "Chennai Urban Floods — Cyclone Michaung Historical Reference",
+      })
     ).toBeVisible();
 
     // 4. Open interactive map
     await page.getByRole("link", { name: "Geospatial Map" }).click();
     await expect(page).toHaveURL(/\/map/);
-    await expect(page.getByTestId("tamil-nadu-map-canvas")).toBeVisible();
+    await expect(page.locator('[data-testid="tamil-nadu-map-canvas"]:visible')).toBeVisible();
+    await expect(page.locator('[data-testid="map-basemap-attribution"]:visible')).toContainText(
+      "OpenFreeMap"
+    );
 
     // 5. Activate satellite layer & 6. Review flood extent
-    const satToggle = page.getByRole("button", { name: "Satellite Footprint" });
+    const satToggle = page.locator('button:visible:has-text("Satellite Footprint")');
     await satToggle.click();
     await expect(satToggle).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("Velachery & Pallikaranai Marsh")).toBeVisible();
+    await expect(page.getByText("Velachery & Pallikaranai Marsh").locator("visible=true").first()).toBeVisible();
 
     // 7. Navigate to Events & UAV, upload drone image metadata, 8. Run detection provider
     await page.getByRole("link", { name: "Events & UAV" }).click();
@@ -41,7 +46,7 @@ test.describe("TN-DIN End-to-End Disaster Operations Workflow", () => {
 
     await page.getByRole("button", { name: /Upload Metadata & Run Detection/i }).click();
     // 9. View detection details (DEMO labelled sample when OBJECT_DETECTION_URL unset)
-    await expect(page.getByText(/WGS84:/)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/WGS84:/).first()).toBeVisible({ timeout: 10000 });
 
     // 10. Evaluate 10m georeferencing accuracy
     await page
@@ -98,7 +103,10 @@ test.describe("TN-DIN End-to-End Disaster Operations Workflow", () => {
     // 16. Refresh the application & 17. Confirm event records persist
     await page.reload();
     await expect(
-      page.getByText("Chennai Urban Floods — Cyclone Michaung Historical Reference")
+      page
+        .getByText("Chennai Urban Floods — Cyclone Michaung Historical Reference")
+        .locator("visible=true")
+        .first()
     ).toBeVisible();
   });
 });
